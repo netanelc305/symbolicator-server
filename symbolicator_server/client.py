@@ -9,7 +9,8 @@ from typing import BinaryIO, Optional, Union
 
 from symbolicator_server.console import ScanProgress
 from symbolicator_server.exceptions import IncompatibleServerError, ServerError, ServerUnreachableError
-from symbolicator_server.models import DatabaseStats, FunctionSymbol, ImageInfo, Kernelcache, ServerVersion, SharedCache
+from symbolicator_server.models import DatabaseStats, FoundFunctions, FunctionSymbol, ImageInfo, Kernelcache, \
+    ServerVersion, SharedCache
 
 DEFAULT_SERVER = "http://localhost:3993"
 
@@ -130,6 +131,36 @@ class SymbolicatorClient:
             path += f"?{urllib.parse.urlencode(query)}"
         symbols = self._get_json(path)
         return None if symbols is None else [FunctionSymbol(*symbol) for symbol in symbols]
+
+    def find_functions(self, device: Optional[str] = None, build: Optional[str] = None,
+                       images: Optional[dict[str, list[int]]] = None,
+                       shared_cache_offsets: Optional[list[int]] = None,
+                       shared_cache_addresses: Optional[list[int]] = None,
+                       kernelcache: Optional[str] = None,
+                       kernel_images: Optional[dict[str, list[int]]] = None,
+                       kernel_addresses: Optional[list[int]] = None) -> FoundFunctions:
+        """
+        The functions of everything a report asks to name its frames, with the images they are in, in one
+        request. Userland frames need the device and its build; kernel frames those or the kernelcache.
+
+        :param images: Offsets from the start of a userland image, by its UUID.
+        :param shared_cache_offsets: Offsets from the start of the shared cache.
+        :param shared_cache_addresses: Unslid addresses in the shared cache.
+        :param kernelcache: The UUID of the kernelcache; without it, the one of the build which holds most
+            of `kernel_images` is taken.
+        :param kernel_images: Offsets from the start of the code of a kernel image, by its UUID.
+        :param kernel_addresses: Unslid addresses in the kernelcache, without bit 63.
+        """
+        self._require("/functions", "1.0")
+        query = {"device": device, "build": build, "images": images or {},
+                 "shared_cache_offsets": shared_cache_offsets or [],
+                 "shared_cache_addresses": shared_cache_addresses or [],
+                 "kernelcache": kernelcache, "kernel_images": kernel_images or {},
+                 "kernel_addresses": kernel_addresses or []}
+        request = urllib.request.Request(f"{self.server}/functions", data=json.dumps(query).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+        with self._open(request) as response:
+            return FoundFunctions.from_dict(json.load(response))
 
     def _require(self, route: str, version: str) -> None:
         """

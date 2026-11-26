@@ -16,6 +16,7 @@ from symbolicator_server.console import setup_server_logging
 from symbolicator_server.exceptions import InvalidReportError, IpswAlreadyLoadedError
 from symbolicator_server.ips_report import IpsReport
 from symbolicator_server.ipsw_scan import IpswScanner
+from symbolicator_server.lookup import FunctionsQuery, find_functions
 from symbolicator_server.models import API_VERSION, ServerVersion
 from symbolicator_server.symbolicator import Symbolicator
 from symbolicator_server.symbols_dao import SCHEMA_VERSION, SymbolsDao
@@ -160,6 +161,28 @@ def get_image_symbols(request: Request, uuid: str, dsc: Optional[str] = None, ke
             return error_response(404, f"image {uuid} not found")
         # JSONResponse directly: FastAPI's own encoding walks every one of an image's ~100,000s functions
         return JSONResponse([list(symbol) for symbol in dao.get_function_symbols(copy)])
+
+
+@post("/functions", "1.0")
+def post_functions(request: Request, query: FunctionsQuery):
+    """
+    Body: what a report asks to name its frames, see FunctionsQuery. Answers it all at once, with the images
+    the frames are in, so a client asks nothing else:
+
+    {"dsc": {"start": the unslid start of the shared cache,
+             "functions": {uuid: [function or null]} for "images", in the order asked,
+             "offsets" and "addresses": [[image uuid, function or null] or null] for those of the shared cache,
+             "images": {uuid: [path, text_start, text_end, shared cache uuid]} of every image named above},
+     "kernelcache": {"uuid", "functions" for "kernel_images", "addresses" for "kernel_addresses",
+                     "images": {uuid: [path, text_start, text_end]}}}
+
+    A function is [start, end, name or null] at the addresses of its image's copy, as /images/{uuid}/symbols
+    gives it. "dsc" is null without a shared cache of the device's build, "kernelcache" without a
+    kernelcache; an image the server does not have is left out of "functions". /images/{uuid}/symbols
+    answers every function of an image, megabytes to name a few addresses.
+    """
+    with SymbolsDao.open(request.app.state.database_path) as dao:
+        return JSONResponse(find_functions(dao, query))
 
 
 def serve(database_path: Path, signatures: Path, host: str, port: int, verbose: bool = False) -> None:

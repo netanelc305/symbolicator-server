@@ -157,6 +157,54 @@ class FunctionSymbol(NamedTuple):
     name: Optional[str]
 
 
+def _function(function: Optional[list]) -> Optional[FunctionSymbol]:
+    return None if function is None else FunctionSymbol(*function)
+
+
+def _located(entries: list) -> list[Optional[tuple[str, Optional[FunctionSymbol]]]]:
+    return [None if entry is None else (entry[0], _function(entry[1])) for entry in entries]
+
+
+@dataclass
+class FoundCacheFunctions:
+    """
+    What POST /functions answers of a shared cache or of a kernelcache.
+
+    `images` are the images of everything below, by UUID. `functions` are those of the offsets asked by
+    image, in the order asked; an image the server does not have is left out. `addresses` (and `offsets`,
+    of a shared cache) are (image UUID, function) for each one asked, None for one in no image.
+    """
+    images: dict[str, ImageInfo]
+    functions: dict[str, list[Optional[FunctionSymbol]]]
+    addresses: list[Optional[tuple[str, Optional[FunctionSymbol]]]]
+    # of a shared cache
+    start: Optional[int] = None
+    offsets: list[Optional[tuple[str, Optional[FunctionSymbol]]]] = field(default_factory=list)
+    image_caches: dict[str, str] = field(default_factory=dict)  # the shared cache of each image, by UUID
+    # of a kernelcache
+    uuid: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FoundCacheFunctions":
+        return cls(
+            {uuid: ImageInfo(uuid, *info[:3]) for uuid, info in data["images"].items()},
+            {uuid: [_function(function) for function in functions] for uuid, functions in data["functions"].items()},
+            _located(data["addresses"]), data.get("start"), _located(data.get("offsets", [])),
+            {uuid: info[3] for uuid, info in data["images"].items() if len(info) > 3}, data.get("uuid"))
+
+
+@dataclass
+class FoundFunctions:
+    """ What POST /functions answers; None for what the server has no shared cache or kernelcache of. """
+    dsc: Optional[FoundCacheFunctions]
+    kernelcache: Optional[FoundCacheFunctions]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FoundFunctions":
+        return cls(*(None if data[key] is None else FoundCacheFunctions.from_dict(data[key])
+                     for key in ("dsc", "kernelcache")))
+
+
 @dataclass
 class IpswStats:
     """ A loaded IPSW, as the stats list it. """
