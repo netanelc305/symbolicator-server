@@ -96,7 +96,8 @@ class IpswScan:
         yield stage_line("stage", "extracting symbols (ipsw symbols) and loading them into the database")
 
         # stderr goes to a file: a full stderr pipe nobody reads would stop ipsw
-        with (self.folder / "ipsw-stderr.txt").open("w+") as stderr, SymbolsDao.open(self.scanner.database_path) as dao:
+        with (self.folder / "ipsw-stderr.txt").open("w+") as stderr, \
+                SymbolsDao.open(self.scanner.database_path, load_cache=True) as dao:
             # ipsw decrypts the IPSW's disk images into $TMPDIR under fixed names, so two scans of the same
             # IPSW would share them and break each other. Each scan gets its own: the IPSW's temporary folder.
             process = command.with_env(TMPDIR=str(self.folder)).popen(stdout=subprocess.PIPE, stderr=stderr, text=True)
