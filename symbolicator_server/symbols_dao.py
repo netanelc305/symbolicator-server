@@ -166,6 +166,9 @@ class SymbolsDao:
             return None
         return row[0]
 
+    def get_macho_uuid(self, macho_id: int) -> str:
+        return self.connection.execute("SELECT uuid FROM macho WHERE id = ?", (macho_id,)).fetchone()[0]
+
     def add_macho(self, uuid: str) -> int:
         """ Add the UUID; returns its id. """
         return self.connection.execute("INSERT INTO macho (uuid) VALUES (?) RETURNING id", (uuid,)).fetchone()[0]
@@ -290,6 +293,13 @@ class SymbolsDao:
             return None
         return Image.from_row(row)
 
+    def has_dsc_image_outside(self, dsc_uuid: str, prefix: str) -> bool:
+        """ Whether the shared cache has an image whose path does not start with the prefix. """
+        row = self.connection.execute(
+            "SELECT 1 FROM image WHERE dsc_uuid = ? AND substr(path, 1, ?) != ? LIMIT 1",
+            (dsc_uuid, len(prefix), prefix)).fetchone()
+        return row is not None
+
     # ---------------------------------------------------------------------------
     # Symbols and names
     # ---------------------------------------------------------------------------
@@ -338,6 +348,26 @@ class SymbolsDao:
             (copy.macho_id,))
         return [FunctionSymbol(copy.offset_base + offset, copy.offset_base + offset + size, name)
                 for offset, size, name in rows]
+
+    def find_function(self, copy: Image, address: int) -> Optional[FunctionSymbol]:
+        """
+        The function of this image covering the address, at the addresses of this copy: the one a search of
+        get_function_symbols() finds, without reading every function of the image for it.
+        """
+        if copy.offset_base is None:
+            return None  # this copy could not be lined up with its UUID's symbols
+        # the closest function starting at or before the address: one step in the table's own order
+        row = self.connection.execute(
+            'SELECT symbol."offset", symbol.size, name.text FROM symbol '
+            'LEFT OUTER JOIN name ON symbol.name_id = name.id '
+            'WHERE symbol.macho_id = ? AND symbol."offset" <= ? ORDER BY symbol."offset" DESC LIMIT 1',
+            (copy.macho_id, address - copy.offset_base)).fetchone()
+        if row is None:
+            return None
+        offset, size, name = row
+        if address >= copy.offset_base + offset + size:
+            return None
+        return FunctionSymbol(copy.offset_base + offset, copy.offset_base + offset + size, name)
 
     def get_name_text(self, name_id: int) -> str:
         return self.connection.execute("SELECT text FROM name WHERE id = ?", (name_id,)).fetchone()[0]
