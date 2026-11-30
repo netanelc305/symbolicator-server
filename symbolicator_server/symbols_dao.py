@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -18,6 +19,8 @@ IMAGE_COLUMNS = ("image.id, image.macho_id, image.kind, image.path, image.text_s
                  "image.dsc_uuid, image.cpu, image.arch, image.kernel_version, image.offset_base")
 ROWS_PER_INSERT = 100_000
 NAMES_PER_QUERY = 10_000  # SQLite allows only so many values in one query
+LOAD_CACHE_KIB = 4_000_000  # at most; SQLite's own is 2,000, which a load of names by hash keeps missing
+LOAD_CACHE_MEMORY_SHARE = 4  # and at most this share (1/4) of the machine's memory
 WHITESPACE = re.compile(r"\s+")
 
 
@@ -33,9 +36,23 @@ class SymbolsDao:
         self.connection = connection
 
     @classmethod
-    def open(cls, path: Path) -> "SymbolsDao":
+    def open(cls, path: Path, load_cache: bool = False) -> "SymbolsDao":
+        """
+        Parameters
+        ----------
+        path : Path
+            The database file.
+        load_cache : bool
+            Let the connection keep more of the database in memory, for loading an IPSW: a load finds
+            millions of names by hash, each on another page of a name table of gigabytes. Nothing of it
+            is saved in the file, so every other connection keeps SQLite's own cache.
+        """
         # A scan's answer is streamed by worker threads, which may take turns on its connection.
-        return cls(path, sqlite3.connect(path, check_same_thread=False))
+        connection = sqlite3.connect(path, check_same_thread=False)
+        cache_kib = get_load_cache_kib() if load_cache else None
+        if cache_kib is not None:
+            connection.execute(f"PRAGMA cache_size = -{cache_kib}")  # a pragma takes no ? parameters
+        return cls(path, connection)
 
     @staticmethod
     def delete_files(path: Path) -> list[Path]:
@@ -433,6 +450,15 @@ class SymbolsDao:
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} PATH:{self.path}>"
+
+
+def get_load_cache_kib() -> Optional[int]:
+    """ The memory a load may cache the database in; None where the machine's memory cannot be told (Windows). """
+    try:
+        memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, ValueError, OSError):
+        return None
+    return min(LOAD_CACHE_KIB, memory // LOAD_CACHE_MEMORY_SHARE // 1024)
 
 
 def name_hash(text: str) -> int:
