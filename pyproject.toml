@@ -3,6 +3,8 @@ name = "symbolicator-server"
 description = "A Python stand-in for ipswd's symbol server"
 readme = "README.md"
 requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["ipsw", "ipswd", "symbolication", "symbols", "dyld_shared_cache", "server"]
 authors = [
     { name = "netanelc305", email = "netanelc305@protonmail.com" }
@@ -45,5 +47,5 @@ version = { attr = "symbolicator_server._version.__version__" }
 version_file = "symbolicator_server/_version.py"
 
 [build-system]
-requires = ["setuptools>=43.0.0", "setuptools_scm>=8", "wheel"]
+requires = ["setuptools>=77.0.0", "setuptools_scm>=8", "wheel"]
 build-backend = "setuptools.build_meta"
